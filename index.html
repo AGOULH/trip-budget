@@ -813,6 +813,13 @@
         </thead>
         <tbody id="expenses-tbody"></tbody>
       </table>
+      <div id="expense-report-card" class="subcard" style="display:none;margin-top:16px">
+        <div class="toolbar">
+          <h3 style="margin:0">تقرير المصروف</h3>
+          <button class="btn secondary" id="btn-export-expense-report-pdf">تصدير PDF</button>
+        </div>
+        <div id="expense-report-preview"></div>
+      </div>
     </div>
   </section>
 
@@ -2756,6 +2763,10 @@
 
   function renderExpensesTable() {
     if (!currentTripData) return;
+    if (currentExpenseReportId && !currentExpenses.some((x) => x.id === currentExpenseReportId)) {
+      currentExpenseReportId = null;
+      document.getElementById('expense-report-card').style.display = 'none';
+    }
     let rows = currentExpenses.map((exp) => ({ ...exp, amountSAR: convertToSAR(exp.amount, exp.currency) }));
 
     if (filterCategory.value) rows = rows.filter((r) => r.category === filterCategory.value);
@@ -2789,6 +2800,7 @@
         <td>${escapeHTML(payerDisplayName(exp.payerId))}</td>
         <td>${(exp.participantIds || []).length} مشارك</td>
         <td>
+          <button class="btn-icon" data-action="report">تقرير</button>
           <button class="btn-icon" data-action="edit">تعديل</button>
           <button class="btn-icon danger" data-action="delete">حذف</button>
         </td>
@@ -2796,13 +2808,55 @@
     `).join('');
   }
 
+  function expenseReportHTML(exp) {
+    const names = (exp.participantIds || []).map((id) => participantName(id));
+    const namesHTML = names.length
+      ? `<ol style="padding-inline-start:20px;margin:0">${names.map((n) => `<li style="margin-bottom:6px">${escapeHTML(n)}</li>`).join('')}</ol>`
+      : '<div class="placeholder">لا يوجد مشاركون</div>';
+
+    return `
+      <div style="position:relative;font-family:Cairo,sans-serif;direction:rtl;text-align:right;padding:16px;max-width:760px;margin:0 auto;background:#fff;color:#1e2a2f">
+        <img src="${REPORT_STICKER_DATA_URI}" alt="" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:85%;max-width:560px;opacity:0.16;z-index:0;pointer-events:none;user-select:none">
+        <div style="position:relative;z-index:1">
+        <img src="${REPORT_STICKER_DATA_URI}" alt="" style="position:absolute;top:0;left:0;width:80px">
+        <h2 style="margin-bottom:4px">${escapeHTML(exp.desc || '')}</h2>
+        <div style="color:#666;font-size:13px;margin-bottom:16px">${escapeHTML((currentTripData && currentTripData.name) || '')} — ${(currentTripData && currentTripData.year) || ''}</div>
+        <h3 style="margin-bottom:8px">المشاركون</h3>
+        ${namesHTML}
+        </div>
+      </div>
+    `;
+  }
+
+  let currentExpenseReportId = null;
+
+  function renderExpenseReport(exp) {
+    const card = document.getElementById('expense-report-card');
+    const preview = document.getElementById('expense-report-preview');
+    currentExpenseReportId = exp.id;
+    card.style.display = 'block';
+    preview.innerHTML = expenseReportHTML(exp);
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  document.getElementById('btn-export-expense-report-pdf').addEventListener('click', async () => {
+    const preview = document.getElementById('expense-report-preview');
+    if (!preview.innerHTML) return;
+    const exp = currentExpenses.find((x) => x.id === currentExpenseReportId);
+    const blob = await renderReportPdfBlob(preview);
+    downloadBlob(blob, `تقرير-مصروف-${(exp && exp.desc) || ''}.pdf`);
+  });
+
   expensesTbody.addEventListener('click', async (e) => {
     const tr = e.target.closest('tr');
     if (!tr) return;
     const expId = tr.dataset.id;
     const action = e.target.dataset.action;
 
-    if (action === 'delete') {
+    if (action === 'report') {
+      const exp = currentExpenses.find((x) => x.id === expId);
+      if (exp) renderExpenseReport(exp);
+    } else if (action === 'delete') {
       if (!confirm('حذف هذا المصروف؟')) return;
       await deleteDoc(doc(db, 'trips', currentTripId, 'expenses', expId));
       showToast('تم حذف المصروف');
