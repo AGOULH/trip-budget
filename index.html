@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>حاسبة ميزانية الرحلات الجماعية</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="theme-color" content="#0e7c66">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -85,6 +89,7 @@
 
   #conn-status.connected .dot { background: #4ade80; }
   #conn-status.error .dot { background: #f87171; }
+  #conn-status.offline .dot { background: #ffd166; }
 
   nav.app-nav {
     background: var(--surface);
@@ -956,7 +961,8 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
   import {
-    getFirestore, collection, addDoc, onSnapshot,
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+    collection, addDoc, onSnapshot,
     query, orderBy, serverTimestamp,
     doc, updateDoc, getDoc, getDocs, deleteDoc
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -971,10 +977,31 @@
   };
 
   const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
+  // تخزين محلي دائم (IndexedDB): يتيح فتح التطبيق وقراءة البيانات وإضافة/تعديل المصاريف بدون
+  // إنترنت، وتُزامَن التعديلات تلقائيًا مع Firestore بمجرد عودة الاتصال.
+  const db = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
 
   const statusEl = document.getElementById('conn-status');
   const statusText = document.getElementById('conn-status-text');
+
+  function updateConnStatusOffline() {
+    statusEl.classList.remove('connected', 'error');
+    statusEl.classList.add('offline');
+    statusText.textContent = 'غير متصل بالإنترنت — العمل من الكاش المحلي';
+  }
+  window.addEventListener('offline', updateConnStatusOffline);
+  window.addEventListener('online', () => {
+    statusText.textContent = 'جارٍ إعادة الاتصال ومزامنة التعديلات…';
+  });
+  if (!navigator.onLine) updateConnStatusOffline();
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW registration failed:', err));
+    });
+  }
 
   // ---------- التنقّل بين الشاشات ----------
   const navButtons = document.querySelectorAll('#app-nav button');
@@ -1343,9 +1370,13 @@
   onSnapshot(
     query(collection(db, 'trips'), orderBy('createdAt', 'desc')),
     (snapshot) => {
-      statusEl.classList.remove('error');
-      statusEl.classList.add('connected');
-      statusText.textContent = `متصل بقاعدة البيانات (${snapshot.size} رحلة)`;
+      if (snapshot.metadata.fromCache && !navigator.onLine) {
+        updateConnStatusOffline();
+      } else {
+        statusEl.classList.remove('error', 'offline');
+        statusEl.classList.add('connected');
+        statusText.textContent = `متصل بقاعدة البيانات (${snapshot.size} رحلة)`;
+      }
 
       currentTripsList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       renderTripsList();
@@ -2811,7 +2842,7 @@
   function expenseReportHTML(exp) {
     const names = (exp.participantIds || []).map((id) => participantName(id));
     const namesHTML = names.length
-      ? `<ol style="padding-inline-start:20px;margin:0">${names.map((n) => `<li style="margin-bottom:6px">${escapeHTML(n)}</li>`).join('')}</ol>`
+      ? `<div style="margin:0">${names.map((n, i) => `<div style="margin-bottom:6px">${i + 1}. ${escapeHTML(n)}</div>`).join('')}</div>`
       : '<div class="placeholder">لا يوجد مشاركون</div>';
 
     return `
