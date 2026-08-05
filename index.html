@@ -939,6 +939,25 @@
         آخر تحديث: <span id="rates-updated-at">-</span> — المصدر: <span id="rates-source">-</span>
       </div>
     </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 12px">حاسبة تحويل العملات</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="calc-amount">المبلغ</label>
+          <input type="number" id="calc-amount" step="0.01" min="0" value="1">
+        </div>
+        <div class="field">
+          <label for="calc-from">من عملة</label>
+          <select id="calc-from"></select>
+        </div>
+        <div class="field">
+          <label for="calc-to">إلى عملة</label>
+          <select id="calc-to"></select>
+        </div>
+      </div>
+      <div class="form-note" style="margin-top:12px;font-size:15px;font-weight:600" id="calc-result">-</div>
+    </div>
   </section>
 
   <section id="guide" class="screen">
@@ -1703,7 +1722,56 @@
       : '-';
     ratesUpdatedAtEl.textContent = updatedAt;
     ratesSourceEl.textContent = currentTripData.ratesSource === 'api' ? 'جلب لحظي' : 'يدوي';
+
+    renderCalcCurrencyOptions();
   }
+
+  // ---------- حاسبة تحويل العملات ----------
+  const calcAmountInput = document.getElementById('calc-amount');
+  const calcFromSelect = document.getElementById('calc-from');
+  const calcToSelect = document.getElementById('calc-to');
+  const calcResultEl = document.getElementById('calc-result');
+
+  function rateToSAR(code) {
+    if (code === 'SAR') return 1;
+    return (currentTripData.rates || {})[code] || 0;
+  }
+
+  function renderCalcCurrencyOptions() {
+    if (!currentTripData) return;
+    const currencies = currentTripData.currencies || ['SAR'];
+    const prevFrom = calcFromSelect.value;
+    const prevTo = calcToSelect.value;
+    const options = currencies.map((c) => `<option value="${c}">${curLabel(c)}</option>`).join('');
+    calcFromSelect.innerHTML = options;
+    calcToSelect.innerHTML = options;
+
+    const nonBase = currencies.find((c) => c !== 'SAR');
+    calcFromSelect.value = currencies.includes(prevFrom) ? prevFrom : (nonBase || 'SAR');
+    calcToSelect.value = currencies.includes(prevTo) ? prevTo : 'SAR';
+
+    updateCalcResult();
+  }
+
+  function updateCalcResult() {
+    const amount = parseFloat(calcAmountInput.value) || 0;
+    const from = calcFromSelect.value;
+    const to = calcToSelect.value;
+    const fromRate = rateToSAR(from);
+    const toRate = rateToSAR(to);
+
+    if (!fromRate || !toRate) {
+      calcResultEl.textContent = 'أدخل سعر الصرف لهذه العملة واحفظه أولًا';
+      return;
+    }
+
+    const result = (amount * fromRate) / toRate;
+    calcResultEl.textContent = `${amount.toLocaleString('ar-SA', { maximumFractionDigits: 2 })} ${curLabel(from)} = ${result.toLocaleString('ar-SA', { maximumFractionDigits: 2 })} ${curLabel(to)}`;
+  }
+
+  [calcAmountInput, calcFromSelect, calcToSelect].forEach((el) => {
+    el.addEventListener('input', updateCalcResult);
+  });
 
   document.getElementById('btn-save-rates').addEventListener('click', async () => {
     if (!currentTripId) return;
