@@ -694,7 +694,7 @@
       <div id="participants-empty" class="placeholder">لا يوجد مشاركون بعد. أضف مجموعة محفوظة أو شخصًا يدويًا.</div>
       <div id="participants-no-match" class="placeholder" style="display:none">لا يوجد مشاركون مطابقون لبحثك.</div>
       <table class="data-table" id="participants-table" style="display:none">
-        <thead><tr><th>الاسم</th><th>الجوال</th><th>الحالة</th><th>مبلغ مقدّم</th><th></th></tr></thead>
+        <thead><tr><th>#</th><th>الاسم</th><th>الجوال</th><th>الحالة</th><th>مبلغ مقدّم</th><th></th></tr></thead>
         <tbody id="participants-tbody"></tbody>
       </table>
     </div>
@@ -1447,8 +1447,9 @@
       participantsEmpty.style.display = 'none';
       participantsNoMatch.style.display = 'none';
       participantsTable.style.display = 'table';
-      participantsTbody.innerHTML = filtered.map((p) => `
+      participantsTbody.innerHTML = filtered.map((p, i) => `
         <tr data-id="${p.id}">
+          <td>${i + 1}</td>
           <td>${escapeHTML(p.name)}</td>
           <td>${escapeHTML(p.phone || '-')}</td>
           <td><span class="status-badge ${p.status}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
