@@ -1429,6 +1429,7 @@
     }
     const remaining = typeof netSAR === 'number' ? netSAR : 0;
     const hasRemaining = remaining > 0.005;
+    const isOwing = remaining < -0.005;
     const returned = !!p.advanceReturned;
     let returnHTML = '';
     if (hasRemaining) {
@@ -1440,6 +1441,8 @@
           </span>
         </label>
       `;
+    } else if (isOwing) {
+      returnHTML = `<span class="status-badge pending-return" style="margin-inline-start:8px">المتبقي عليه ${Math.abs(remaining).toFixed(2)} ريال</span>`;
     } else if (returned) {
       returnHTML = `<span class="status-badge returned" style="margin-inline-start:8px">تم إرجاع المتبقي له</span>`;
     }
@@ -1514,6 +1517,8 @@
           returnCell = p.advanceReturned
             ? `تم الإرجاع (${remaining.toFixed(2)} ريال)`
             : `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
+        } else if (remaining < -0.005) {
+          returnCell = `المتبقي عليه ${Math.abs(remaining).toFixed(2)} ريال`;
         } else {
           returnCell = p.advanceReturned ? 'تم الإرجاع' : '-';
         }
@@ -2417,6 +2422,9 @@
     const netAbs = Math.abs(roundSAR(data.netSAR));
     if (data.netSAR > 0.005) {
       return data.advanceReturned ? `تم إرجاع ${netAbs.toFixed(2)} ريال له` : `لم يُرجَع بعد (${netAbs.toFixed(2)} ريال)`;
+    }
+    if (data.netSAR < -0.005) {
+      return `المتبقي عليه ${netAbs.toFixed(2)} ريال`;
     }
     return data.advanceReturned ? 'تم الإرجاع' : 'لا يوجد متبقٍّ حاليًا';
   }
