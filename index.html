@@ -1509,29 +1509,36 @@
     const query = participantsSearchInput.value.trim().toLowerCase();
     const filtered = query ? participants.filter((p) => p.name.toLowerCase().includes(query)) : participants;
 
-    // فرز التقرير حسب حالة إرجاع المتبقي: لم يُرجَع بعد، ثم متبقٍ عليه، ثم تم الإرجاع،
-    // ثم من لا مبلغ مقدّم له — لتجميع كل حالة مع مثيلاتها بدل تشتّتها بترتيب الإضافة.
-    const RETURN_STATUS_RANK = { pending: 0, owing: 1, returned: 2, none: 3 };
+    // فرز التقرير حسب حالة الدفع: لمّا يدفع، ثم متبقٍ عليه (دفع جزءًا)، ثم متبقٍ له لم
+    // يُرجَع بعد، ثم دفع نفس المطلوب، ثم تم الإرجاع — لتجميع كل حالة مع مثيلاتها.
+    const RETURN_STATUS_RANK = { notPaid: 0, owing: 1, pending: 2, paidExact: 3, returned: 4 };
     const withStatus = filtered.map((p) => {
       const remaining = netById[p.id] || 0;
+      const paid = paidById[p.id] || 0;
       let returnCell = '-';
-      let rank = RETURN_STATUS_RANK.none;
-      if (p.advanceDueSAR) {
-        if (remaining > 0.005) {
-          if (p.advanceReturned) {
-            returnCell = `تم الإرجاع (${remaining.toFixed(2)} ريال)`;
-            rank = RETURN_STATUS_RANK.returned;
-          } else {
-            returnCell = `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
-            rank = RETURN_STATUS_RANK.pending;
-          }
-        } else if (remaining < -0.005) {
-          returnCell = `المتبقي عليه ${Math.abs(remaining).toFixed(2)} ريال`;
-          rank = RETURN_STATUS_RANK.owing;
-        } else if (p.advanceReturned) {
-          returnCell = 'تم الإرجاع';
+      let rank = RETURN_STATUS_RANK.paidExact;
+      if (remaining > 0.005) {
+        if (p.advanceReturned) {
+          returnCell = `تم الإرجاع (${remaining.toFixed(2)} ريال)`;
           rank = RETURN_STATUS_RANK.returned;
+        } else {
+          returnCell = `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
+          rank = RETURN_STATUS_RANK.pending;
         }
+      } else if (remaining < -0.005) {
+        if (paid <= 0.005) {
+          returnCell = 'لمّا يدفع';
+          rank = RETURN_STATUS_RANK.notPaid;
+        } else {
+          returnCell = `متبقٍ عليه ${Math.abs(remaining).toFixed(2)} ريال`;
+          rank = RETURN_STATUS_RANK.owing;
+        }
+      } else if (p.advanceDueSAR && p.advanceReturned) {
+        returnCell = 'تم الإرجاع';
+        rank = RETURN_STATUS_RANK.returned;
+      } else {
+        returnCell = 'دفع نفس المطلوب';
+        rank = RETURN_STATUS_RANK.paidExact;
       }
       return { p, returnCell, rank };
     }).sort((a, b) => a.rank - b.rank);
@@ -1560,7 +1567,7 @@
           — إجمالي المدفوع: ${roundSAR(totalPaid).toFixed(2)} ريال
         </div>
         <table style="width:100%;border-collapse:collapse" border="1" cellpadding="6">
-          <tr><th>#</th><th>الاسم</th><th>الحالة</th><th>الدفع (ريال)</th><th>المتبقي / الإرجاع</th></tr>
+          <tr><th>#</th><th>الاسم</th><th>الحالة</th><th>الدفع (ريال)</th><th>حالة الدفع</th></tr>
           ${rowsHTML}
         </table>
         </div>
