@@ -450,6 +450,8 @@
   .status-badge.active { background: #e6f6ea; color: var(--success); }
   .status-badge.closed { background: #f1f1f3; color: var(--text-muted); }
   .status-badge.advance { background: #e6f6ea; color: var(--success); }
+  .status-badge.returned { background: #e8f0fe; color: #1a56db; }
+  .status-badge.pending-return { background: #fff4e5; color: #b45309; }
 
   .btn-icon {
     font-family: inherit;
@@ -1419,13 +1421,32 @@
   const participantsSearchInput = document.getElementById('participants-search');
   participantsSearchInput.addEventListener('input', renderParticipants);
 
-  function advanceCellHTML(p) {
+  // "المتبقي" = صافي رصيد الشخص (له) بعد احتساب مبلغه المقدّم — أي الفائض الذي يجب
+  // إرجاعه له فعليًا. تظهر بجواره خانة اختيار لتأكيد أن المحصّل أرجعه له بالفعل.
+  function advanceCellHTML(p, netSAR) {
     if (!p.advanceDueSAR) {
       return `<button class="btn-icon" data-action="set-advance">+ مبلغ مقدّم</button>`;
+    }
+    const remaining = typeof netSAR === 'number' ? netSAR : 0;
+    const hasRemaining = remaining > 0.005;
+    const returned = !!p.advanceReturned;
+    let returnHTML = '';
+    if (hasRemaining) {
+      returnHTML = `
+        <label style="display:flex;align-items:center;gap:4px;font-size:11px;margin-inline-start:8px">
+          <input type="checkbox" class="advance-returned-cb" data-id="${p.id}" ${returned ? 'checked' : ''}>
+          <span class="status-badge ${returned ? 'returned' : 'pending-return'}">
+            المتبقي ${remaining.toFixed(2)} ريال — ${returned ? 'تم إرجاعه له' : 'لم يُرجَع بعد'}
+          </span>
+        </label>
+      `;
+    } else if (returned) {
+      returnHTML = `<span class="status-badge returned" style="margin-inline-start:8px">تم إرجاع المتبقي له</span>`;
     }
     return `
       <span class="status-badge advance">${p.advanceDueSAR.toFixed(2)} ريال</span>
       <button class="btn-icon" data-action="edit-advance">تعديل</button>
+      ${returnHTML}
     `;
   }
 
@@ -1447,13 +1468,18 @@
       participantsEmpty.style.display = 'none';
       participantsNoMatch.style.display = 'none';
       participantsTable.style.display = 'table';
+      const netById = {};
+      if (currentExpenses) {
+        const { rows } = balancesSummary(currentExpenses);
+        advanceAdjustedRows(rows).forEach((r) => { netById[r.id] = r.netSAR; });
+      }
       participantsTbody.innerHTML = filtered.map((p, i) => `
         <tr data-id="${p.id}">
           <td>${i + 1}</td>
           <td>${escapeHTML(p.name)}</td>
           <td>${escapeHTML(p.phone || '-')}</td>
           <td><span class="status-badge ${p.status}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
-          <td>${advanceCellHTML(p)}</td>
+          <td>${advanceCellHTML(p, netById[p.id])}</td>
           <td><button class="btn-icon danger" data-action="delete">حذف</button></td>
         </tr>
       `).join('');
@@ -1471,7 +1497,8 @@
     const participants = currentTripData.participants || [];
     const { rows } = balancesSummary(currentExpenses);
     const paidById = {};
-    advanceAdjustedRows(rows).forEach((r) => { paidById[r.id] = r.paidSAR; });
+    const netById = {};
+    advanceAdjustedRows(rows).forEach((r) => { paidById[r.id] = r.paidSAR; netById[r.id] = r.netSAR; });
 
     const activeCount = participants.filter((p) => p.status === 'active').length;
     const totalPaid = participants.reduce((s, p) => s + (paidById[p.id] || 0), 0);
@@ -1479,14 +1506,28 @@
     const query = participantsSearchInput.value.trim().toLowerCase();
     const filtered = query ? participants.filter((p) => p.name.toLowerCase().includes(query)) : participants;
 
-    const rowsHTML = filtered.map((p, i) => `
+    const rowsHTML = filtered.map((p, i) => {
+      const remaining = netById[p.id] || 0;
+      let returnCell = '-';
+      if (p.advanceDueSAR) {
+        if (remaining > 0.005) {
+          returnCell = p.advanceReturned
+            ? `تم الإرجاع (${remaining.toFixed(2)} ريال)`
+            : `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
+        } else {
+          returnCell = p.advanceReturned ? 'تم الإرجاع' : '-';
+        }
+      }
+      return `
       <tr>
         <td>${i + 1}</td>
         <td>${escapeHTML(p.name)}</td>
         <td><span class="status-badge ${p.status}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
         <td>${roundSAR(paidById[p.id] || 0).toFixed(2)} ريال</td>
+        <td>${escapeHTML(returnCell)}</td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
 
     return `
       <div style="position:relative;font-family:Cairo,sans-serif;direction:rtl;text-align:right;padding:16px;max-width:760px;margin:0 auto;background:#fff;color:#1e2a2f">
@@ -1500,7 +1541,7 @@
           — إجمالي المدفوع: ${roundSAR(totalPaid).toFixed(2)} ريال
         </div>
         <table style="width:100%;border-collapse:collapse" border="1" cellpadding="6">
-          <tr><th>#</th><th>الاسم</th><th>الحالة</th><th>الدفع (ريال)</th></tr>
+          <tr><th>#</th><th>الاسم</th><th>الحالة</th><th>الدفع (ريال)</th><th>المتبقي / الإرجاع</th></tr>
           ${rowsHTML}
         </table>
         </div>
@@ -1561,6 +1602,16 @@
     }
   });
 
+  participantsTbody.addEventListener('change', async (e) => {
+    if (!e.target.classList.contains('advance-returned-cb') || !currentTripData) return;
+    const pid = e.target.dataset.id;
+    const checked = e.target.checked;
+    const updated = currentTripData.participants.map((x) =>
+      x.id === pid ? { ...x, advanceReturned: checked } : x
+    );
+    await updateDoc(doc(db, 'trips', currentTripId), { participants: updated, updatedAt: serverTimestamp() });
+  });
+
   async function addMembersToTrip(members, sourceGroupId, isFullGroup) {
     if (!members.length) return;
     const newParticipants = members.map((m) => ({
@@ -1570,7 +1621,8 @@
       status: 'active',
       closedAt: null,
       closedStage: null,
-      advanceDueSAR: m.advanceDueSAR || 0
+      advanceDueSAR: m.advanceDueSAR || 0,
+      advanceReturned: false
     }));
     const existing = currentTripData.participants || [];
     const wasEmpty = existing.length === 0;
@@ -2355,8 +2407,18 @@
     return {
       participant, isClosed, paidSAR, shareSAR, netSAR, settlementLine, relevantExpenses, categoryTotals, currencyTotals,
       paidByCategory,
-      advanceDueSAR: participant.advanceDueSAR || 0
+      advanceDueSAR: participant.advanceDueSAR || 0,
+      advanceReturned: !!participant.advanceReturned
     };
+  }
+
+  // نص حالة إرجاع "المتبقي" (فائض المبلغ المقدّم) — يُعرض فقط لمن قدّم مبلغًا مسبقًا.
+  function advanceReturnStatusText(data) {
+    const netAbs = Math.abs(roundSAR(data.netSAR));
+    if (data.netSAR > 0.005) {
+      return data.advanceReturned ? `تم إرجاع ${netAbs.toFixed(2)} ريال له` : `لم يُرجَع بعد (${netAbs.toFixed(2)} ريال)`;
+    }
+    return data.advanceReturned ? 'تم الإرجاع' : 'لا يوجد متبقٍّ حاليًا';
   }
 
   // كشف حساب مصاريفه: "نصيبه" (بالريال) لكل مصروف شارك فيه، و"الرصيد" رصيد متراكم
@@ -2430,6 +2492,7 @@
           ${paidBreakdownRows(data).map(([label, v]) => `<tr><td>${escapeHTML(label)}</td><td>${roundSAR(v).toFixed(2)} ريال</td></tr>`).join('')}
           <tr><td>إجمالي نصيبه</td><td>${roundSAR(data.shareSAR).toFixed(2)} ريال</td></tr>
           <tr><td>الصافي</td><td>${netAbs.toFixed(2)} ريال (${netLabel})</td></tr>
+          ${data.advanceDueSAR ? `<tr><td>حالة إرجاع المتبقي</td><td>${escapeHTML(advanceReturnStatusText(data))}</td></tr>` : ''}
         </table>
         <h3>حسب التصنيف</h3>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px" border="1" cellpadding="6">
@@ -2485,7 +2548,8 @@
           simpleTable(['البند', 'القيمة'], [
             ...paidBreakdownRows(data).map(([label, v]) => [label, roundSAR(v).toFixed(2) + ' ريال']),
             ['إجمالي نصيبه', roundSAR(data.shareSAR).toFixed(2) + ' ريال'],
-            ['الصافي', `${netAbs.toFixed(2)} ريال (${netLabel})`]
+            ['الصافي', `${netAbs.toFixed(2)} ريال (${netLabel})`],
+            ...(data.advanceDueSAR ? [['حالة إرجاع المتبقي', advanceReturnStatusText(data)]] : [])
           ]),
           rtlPara(' '),
           rtlPara('حسب التصنيف', { heading: HeadingLevel.HEADING_2 }),
