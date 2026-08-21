@@ -1509,20 +1509,34 @@
     const query = participantsSearchInput.value.trim().toLowerCase();
     const filtered = query ? participants.filter((p) => p.name.toLowerCase().includes(query)) : participants;
 
-    const rowsHTML = filtered.map((p, i) => {
+    // فرز التقرير حسب حالة إرجاع المتبقي: لم يُرجَع بعد، ثم متبقٍ عليه، ثم تم الإرجاع،
+    // ثم من لا مبلغ مقدّم له — لتجميع كل حالة مع مثيلاتها بدل تشتّتها بترتيب الإضافة.
+    const RETURN_STATUS_RANK = { pending: 0, owing: 1, returned: 2, none: 3 };
+    const withStatus = filtered.map((p) => {
       const remaining = netById[p.id] || 0;
       let returnCell = '-';
+      let rank = RETURN_STATUS_RANK.none;
       if (p.advanceDueSAR) {
         if (remaining > 0.005) {
-          returnCell = p.advanceReturned
-            ? `تم الإرجاع (${remaining.toFixed(2)} ريال)`
-            : `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
+          if (p.advanceReturned) {
+            returnCell = `تم الإرجاع (${remaining.toFixed(2)} ريال)`;
+            rank = RETURN_STATUS_RANK.returned;
+          } else {
+            returnCell = `متبقٍ ${remaining.toFixed(2)} ريال — لم يُرجَع بعد`;
+            rank = RETURN_STATUS_RANK.pending;
+          }
         } else if (remaining < -0.005) {
           returnCell = `المتبقي عليه ${Math.abs(remaining).toFixed(2)} ريال`;
-        } else {
-          returnCell = p.advanceReturned ? 'تم الإرجاع' : '-';
+          rank = RETURN_STATUS_RANK.owing;
+        } else if (p.advanceReturned) {
+          returnCell = 'تم الإرجاع';
+          rank = RETURN_STATUS_RANK.returned;
         }
       }
+      return { p, returnCell, rank };
+    }).sort((a, b) => a.rank - b.rank);
+
+    const rowsHTML = withStatus.map(({ p, returnCell }, i) => {
       return `
       <tr>
         <td>${i + 1}</td>
