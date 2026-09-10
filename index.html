@@ -566,6 +566,14 @@
     color: var(--text-muted);
     padding: 16px;
   }
+
+  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  @media (max-width: 600px) {
+    html, body { overflow-x: hidden; max-width: 100%; }
+    form.form-grid { grid-template-columns: 1fr; }
+    .table-scroll table.data-table { min-width: 560px; }
+  }
 </style>
 </head>
 <body>
@@ -695,10 +703,12 @@
 
       <div id="participants-empty" class="placeholder">لا يوجد مشاركون بعد. أضف مجموعة محفوظة أو شخصًا يدويًا.</div>
       <div id="participants-no-match" class="placeholder" style="display:none">لا يوجد مشاركون مطابقون لبحثك.</div>
+      <div class="table-scroll">
       <table class="data-table" id="participants-table" style="display:none">
         <thead><tr><th>#</th><th>الاسم</th><th>الجوال</th><th>الحالة</th><th>مبلغ مقدّم</th><th></th></tr></thead>
         <tbody id="participants-tbody"></tbody>
       </table>
+      </div>
     </div>
 
     <div class="card subcard" id="participants-report-card" style="display:none">
@@ -801,6 +811,7 @@
         <div class="field"><label>شخص</label><select id="filter-person"><option value="">الكل</option></select></div>
       </div>
       <div id="expenses-empty" class="placeholder">لا توجد مصاريف بعد.</div>
+      <div class="table-scroll">
       <table class="data-table" id="expenses-table" style="display:none">
         <thead>
           <tr>
@@ -815,6 +826,7 @@
         </thead>
         <tbody id="expenses-tbody"></tbody>
       </table>
+      </div>
       <div id="expense-report-card" class="subcard" style="display:none;margin-top:16px">
         <div class="toolbar">
           <h3 style="margin:0">تقرير المصروف</h3>
