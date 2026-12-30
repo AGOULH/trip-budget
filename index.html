@@ -278,6 +278,8 @@
     gap: 8px;
   }
 
+  .trip-card .btn-backup-trip { margin-inline-start: auto; }
+  .trip-card .btn-backup-trip,
   .trip-card .btn-delete-trip {
     border: none;
     background: none;
@@ -606,7 +608,11 @@
     <div class="card">
       <div class="toolbar">
         <h2 style="margin:0">قائمة الرحلات</h2>
-        <button class="btn" id="btn-new-trip">+ رحلة جديدة</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn secondary" id="btn-restore-trip">استعادة نسخة</button>
+          <input type="file" id="restore-file" accept=".json,application/json" aria-label="ملف النسخة الاحتياطية" hidden>
+          <button class="btn" id="btn-new-trip">+ رحلة جديدة</button>
+        </div>
       </div>
       <div class="field" style="max-width:320px;margin-bottom:16px">
         <label for="trips-search">بحث بالاسم</label>
@@ -991,7 +997,8 @@
   import {
     getFirestore, collection, addDoc, onSnapshot,
     query, orderBy, serverTimestamp,
-    doc, updateDoc, getDoc, getDocs, deleteDoc
+    doc, updateDoc, getDoc, getDocs, deleteDoc,
+    getDocFromServer, getDocsFromServer, writeBatch
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
   const firebaseConfig = {
@@ -1324,6 +1331,37 @@
     return names[code] || currencyLabels[code] || code;
   }
 
+  // مصاريف كل الرحلات (استماع حي) لحساب إجمالي الصرف على البطاقات
+  const expensesByTrip = new Map();
+  const tripExpenseUnsubs = new Map();
+
+  function syncTripExpenseListeners() {
+    const ids = new Set(currentTripsList.map((t) => t.id));
+    tripExpenseUnsubs.forEach((unsub, id) => {
+      if (ids.has(id)) return;
+      unsub();
+      tripExpenseUnsubs.delete(id);
+      expensesByTrip.delete(id);
+    });
+    ids.forEach((id) => {
+      if (tripExpenseUnsubs.has(id)) return;
+      tripExpenseUnsubs.set(id, onSnapshot(
+        collection(db, 'trips', id, 'expenses'),
+        (snap) => {
+          expensesByTrip.set(id, snap.docs.map((d) => d.data()));
+          renderTripsList();
+        },
+        (err) => console.error('Trip total error:', err)
+      ));
+    });
+  }
+
+  function tripTotalText(id, trip) {
+    const expenses = expensesByTrip.get(id);
+    if (!expenses) return '…';
+    return roundSAR(expenses.reduce((sum, e) => sum + convertToSAR(e.amount, e.currency, trip), 0)).toFixed(2);
+  }
+
   function tripCardHTML(id, trip) {
     const participants = trip.participants || [];
     const activeCount = participants.filter((p) => p.status === 'active').length;
@@ -1335,11 +1373,12 @@
       <div class="trip-card" data-id="${escapeHTML(id)}">
         <div class="trip-card-head">
           <h3>${escapeHTML(trip.name || 'بدون اسم')}</h3>
+          <button type="button" class="btn-backup-trip" data-action="backup-trip" title="تنزيل نسخة احتياطية" aria-label="تنزيل نسخة احتياطية">💾</button>
           <button type="button" class="btn-delete-trip" data-action="delete-trip" title="حذف الرحلة">🗑</button>
         </div>
         <div class="year">${escapeHTML(trip.year || '')}</div>
         <div class="stat-row"><span>المشاركون (نشط/الكل)</span><span>${activeCount}/${participants.length}</span></div>
-        <div class="stat-row"><span>إجمالي الصرف (ريال)</span><span>0.00</span></div>
+        <div class="stat-row"><span>إجمالي الصرف (ريال)</span><span>${tripTotalText(id, trip)}</span></div>
         <div class="currencies">${currencyChips}</div>
         <div class="open-hint">افتح الرحلة ←</div>
       </div>
@@ -1382,6 +1421,7 @@
       statusText.textContent = `متصل بقاعدة البيانات (${snapshot.size} رحلة)`;
 
       currentTripsList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      syncTripExpenseListeners();
       renderTripsList();
     },
     (err) => {
@@ -1399,7 +1439,158 @@
     await deleteDoc(doc(db, 'trips', tripId));
   }
 
+  // ---------- النسخ الاحتياطي والاستعادة ----------
+  const BACKUP_FORMAT = 'trip-budget-backup';
+  const BACKUP_VERSION = 1;
+  const BACKUP_MAX_BYTES = 5 * 1024 * 1024;
+
+  // تواريخ Firestore تُحفظ في JSON بصيغة { __ts: ms } ثم تعود تاريخًا عند الاستعادة
+  function packValue(v) {
+    if (v && typeof v.toDate === 'function') return { __ts: v.toDate().getTime() };
+    if (v instanceof Date) return { __ts: v.getTime() };
+    if (Array.isArray(v)) return v.map(packValue);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, packValue(x)]));
+    return v;
+  }
+  function unpackValue(v) {
+    if (Array.isArray(v)) return v.map(unpackValue);
+    if (v && typeof v === 'object') {
+      if (typeof v.__ts === 'number') return new Date(v.__ts);
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unpackValue(x)]));
+    }
+    return v;
+  }
+
+  async function backupTrip(tripId) {
+    // القراءة من الخادم حصرًا: الكاش عند انقطاع النت قد يعطي نسخة ناقصة دون تنبيه
+    const [tripSnap, expSnap, closSnap] = await Promise.all([
+      getDocFromServer(doc(db, 'trips', tripId)),
+      getDocsFromServer(collection(db, 'trips', tripId, 'expenses')),
+      getDocsFromServer(collection(db, 'trips', tripId, 'closures'))
+    ]);
+    if (!tripSnap.exists()) throw new Error('trip not found');
+    const trip = tripSnap.data();
+    const backup = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      trip: packValue(trip),
+      expenses: expSnap.docs.map((d) => packValue(d.data())),
+      closures: closSnap.docs.map((d) => packValue(d.data()))
+    };
+    const safeName = String(trip.name || 'رحلة').replace(/[\\/:*?"<>|]/g, '-');
+    downloadBlob(
+      new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }),
+      `نسخة-${safeName}-${new Date().toISOString().slice(0, 10)}.json`
+    );
+    return backup.expenses.length;
+  }
+
+  function isValidBackup(b) {
+    const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const isStr = (v) => typeof v === 'string';
+    const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+    const optional = (v, check) => v === undefined || v === null || check(v);
+    const strings = (v) => Array.isArray(v) && v.every(isStr);
+    if (!isObj(b) || b.format !== BACKUP_FORMAT || b.version !== BACKUP_VERSION) return false;
+    const t = b.trip;
+    return isObj(t) && isStr(t.name) && !!t.name.trim() && strings(t.currencies)
+      && optional(t.rates, (r) => isObj(r) && Object.values(r).every(isNum))
+      && optional(t.currencyNames, (n) => isObj(n) && Object.values(n).every(isStr))
+      && Array.isArray(t.participants) && t.participants.every((p) =>
+        isObj(p) && isStr(p.id) && isStr(p.name) && ['active', 'closed'].includes(p.status)
+        && optional(p.phone, isStr) && optional(p.advanceDueSAR, isNum))
+      && Array.isArray(b.expenses) && b.expenses.every((e) =>
+        isObj(e) && isNum(e.amount) && isStr(e.currency) && isStr(e.payerId)
+        && strings(e.participantIds) && optional(e.desc, isStr) && optional(e.category, isStr) && optional(e.date, isStr))
+      && Array.isArray(b.closures) && b.closures.every((c) =>
+        isObj(c) && strings(c.participantIds) && optional(c.stageLabel, isStr)
+        && Array.isArray(c.snapshot) && c.snapshot.every((s) =>
+          isObj(s) && isStr(s.participantId) && [s.paidSAR, s.shareSAR, s.netSAR].every(isNum))
+        && Array.isArray(c.settlementLines) && c.settlementLines.every((l) =>
+          isObj(l) && isStr(l.fromId) && isStr(l.toId) && isNum(l.amountSAR)));
+  }
+
+  function uniqueTripName(name) {
+    const norm = (v) => (v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const taken = new Set(currentTripsList.map((t) => norm(t.name)));
+    if (!taken.has(norm(name))) return name;
+    let n = 1;
+    let candidate;
+    do {
+      candidate = `${name} (مستعادة${n > 1 ? ' ' + n : ''})`;
+      n += 1;
+    } while (taken.has(norm(candidate)));
+    return candidate;
+  }
+
+  // تُنشئ رحلة جديدة دائمًا ولا تمسّ أي رحلة موجودة
+  async function restoreTrip(backup) {
+    const tripRef = doc(collection(db, 'trips'));
+    const name = uniqueTripName(backup.trip.name);
+    const children = [
+      ...backup.expenses.map((e) => ['expenses', e]),
+      ...backup.closures.map((c) => ['closures', c])
+    ];
+    // حد الدفعة في Firestore هو 500 عملية، ووثيقة الرحلة في آخر دفعة كي لا تظهر رحلة ناقصة
+    const CHUNK = 400;
+    for (let i = 0; i === 0 || i < children.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      children.slice(i, i + CHUNK).forEach(([sub, data]) => {
+        batch.set(doc(collection(db, 'trips', tripRef.id, sub)), unpackValue(data));
+      });
+      if (i + CHUNK >= children.length) {
+        batch.set(tripRef, { ...unpackValue(backup.trip), name, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      }
+      await batch.commit();
+    }
+    return name;
+  }
+
+  const restoreBtn = document.getElementById('btn-restore-trip');
+  const restoreFile = document.getElementById('restore-file');
+  restoreBtn.addEventListener('click', () => restoreFile.click());
+  restoreFile.addEventListener('change', async () => {
+    const file = restoreFile.files[0];
+    restoreFile.value = '';
+    if (!file) return;
+    let backup = null;
+    try {
+      if (file.size <= BACKUP_MAX_BYTES) backup = JSON.parse(await file.text());
+    } catch (err) {
+      console.error('Backup parse error:', err);
+    }
+    if (!isValidBackup(backup)) {
+      showToast('الملف ليس نسخة احتياطية صالحة', true);
+      return;
+    }
+    if (!confirm(`استعادة رحلة "${backup.trip.name}" (${backup.expenses.length} مصروف) كرحلة جديدة؟ لن تتغيّر الرحلات الحالية.`)) return;
+    restoreBtn.disabled = true;
+    try {
+      showToast(`تمت الاستعادة: ${await restoreTrip(backup)}`);
+    } catch (err) {
+      console.error('Restore error:', err);
+      showToast('تعذّرت استعادة النسخة', true);
+    } finally {
+      restoreBtn.disabled = false;
+    }
+  });
+
   tripsGrid.addEventListener('click', async (e) => {
+    const backupBtn = e.target.closest('[data-action="backup-trip"]');
+    if (backupBtn) {
+      const tripId = backupBtn.closest('.trip-card').dataset.id;
+      backupBtn.disabled = true;
+      try {
+        showToast(`تم تنزيل النسخة (${await backupTrip(tripId)} مصروف)`);
+      } catch (err) {
+        console.error('Backup error:', err);
+        showToast('تعذّر تنزيل النسخة، تأكد من الاتصال', true);
+      } finally {
+        backupBtn.disabled = false;
+      }
+      return;
+    }
     const deleteBtn = e.target.closest('[data-action="delete-trip"]');
     if (deleteBtn) {
       e.stopPropagation();
@@ -1950,10 +2141,10 @@
     return id === 'ALL' ? 'من الميزانية' : participantName(id);
   }
 
-  function convertToSAR(amount, currency) {
+  function convertToSAR(amount, currency, trip = currentTripData) {
     amount = Number(amount) || 0;
     if (currency === 'SAR') return amount;
-    const rate = (currentTripData.rates || {})[currency] || 0;
+    const rate = (trip.rates || {})[currency] || 0;
     return amount * rate;
   }
 
@@ -2736,7 +2927,9 @@
       تستخدم دولارًا أو دينارًا عراقيًا بجانب الريال (الريال هو العملة المرجعية دائمًا).
       إذا حدّدت عملة إضافية أدخل سعر صرفها مقابل الريال — تقدر تعدّله لاحقًا من شاشة
       "أسعار الصرف". لا يُسمح بإنشاء رحلتين بنفس الاسم. لحذف رحلة نهائيًا (مع كل مصاريفها
-      وتقاريرها) اضغط أيقونة 🗑 على بطاقتها في "قائمة الرحلات" — هذا الإجراء لا يمكن التراجع عنه.`
+      وتقاريرها) اضغط أيقونة 🗑 على بطاقتها في "قائمة الرحلات" — هذا الإجراء لا يمكن التراجع عنه.
+      لتنزيل نسخة احتياطية من الرحلة اضغط 💾 على بطاقتها، ولاستعادتها اضغط "استعادة نسخة"
+      واختر الملف؛ تُضاف كرحلة جديدة دون تغيير الرحلات الموجودة.`
     },
     {
       title: '٣) إدارة المشاركين وتحديد المحصّل',
