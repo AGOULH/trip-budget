@@ -7,11 +7,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js" integrity="sha384-4xaIisuLEy2lo2HkB2C4rEf7v8jbTb2kuogX6TkuEt9feTWKBSFSOzsqNNbV+sKh" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js" integrity="sha384-QbVSYhU9faw2C7l92rI0Dmke8Yod6KaOixC1kkbO/dGnMDKtbWhwcxSSOkmHXWom" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
 <style>
   :root {
     --bg: #f4f6f8;
@@ -1180,8 +1180,8 @@
       <div class="checkbox-row currency-row">
         <span>${escapeHTML(cur.name ? `${cur.name} (${cur.code})` : cur.code)} — ${cur.rate} ريال لكل وحدة</span>
         <div class="currency-actions">
-          <button type="button" class="btn secondary btn-sm" data-edit-currency="${cur.code}">تعديل</button>
-          <button type="button" class="btn secondary btn-sm" data-remove-currency="${cur.code}">حذف</button>
+          <button type="button" class="btn secondary btn-sm" data-edit-currency="${escapeHTML(cur.code)}">تعديل</button>
+          <button type="button" class="btn secondary btn-sm" data-remove-currency="${escapeHTML(cur.code)}">حذف</button>
         </div>
       </div>
     `).join('');
@@ -1328,16 +1328,16 @@
     const participants = trip.participants || [];
     const activeCount = participants.filter((p) => p.status === 'active').length;
     const currencyChips = (trip.currencies || ['SAR'])
-      .map((c) => `<span class="chip">${curLabel(c, trip)}</span>`)
+      .map((c) => `<span class="chip">${escapeHTML(curLabel(c, trip))}</span>`)
       .join('');
 
     return `
-      <div class="trip-card" data-id="${id}">
+      <div class="trip-card" data-id="${escapeHTML(id)}">
         <div class="trip-card-head">
           <h3>${escapeHTML(trip.name || 'بدون اسم')}</h3>
           <button type="button" class="btn-delete-trip" data-action="delete-trip" title="حذف الرحلة">🗑</button>
         </div>
-        <div class="year">${trip.year || ''}</div>
+        <div class="year">${escapeHTML(trip.year || '')}</div>
         <div class="stat-row"><span>المشاركون (نشط/الكل)</span><span>${activeCount}/${participants.length}</span></div>
         <div class="stat-row"><span>إجمالي الصرف (ريال)</span><span>0.00</span></div>
         <div class="currencies">${currencyChips}</div>
@@ -1347,9 +1347,10 @@
   }
 
   function escapeHTML(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+    // تعقيم علامات الاقتباس أيضًا لأن الناتج يُستخدم داخل خصائص HTML
+    return String(str ?? '').replace(/[&<>"']/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ));
   }
 
   function renderTripsList() {
@@ -1447,7 +1448,7 @@
     if (hasRemaining) {
       returnHTML = `
         <label style="display:flex;align-items:center;gap:4px;font-size:11px;margin-inline-start:8px">
-          <input type="checkbox" class="advance-returned-cb" data-id="${p.id}" ${returned ? 'checked' : ''}>
+          <input type="checkbox" class="advance-returned-cb" data-id="${escapeHTML(p.id)}" ${returned ? 'checked' : ''}>
           <span class="status-badge ${returned ? 'returned' : 'pending-return'}">
             المتبقي ${remaining.toFixed(2)} ريال — ${returned ? 'تم إرجاعه له' : 'لم يُرجَع بعد'}
           </span>
@@ -1489,11 +1490,11 @@
         advanceAdjustedRows(rows).forEach((r) => { netById[r.id] = r.netSAR; });
       }
       participantsTbody.innerHTML = filtered.map((p, i) => `
-        <tr data-id="${p.id}">
+        <tr data-id="${escapeHTML(p.id)}">
           <td>${i + 1}</td>
           <td>${escapeHTML(p.name)}</td>
           <td>${escapeHTML(p.phone || '-')}</td>
-          <td><span class="status-badge ${p.status}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
+          <td><span class="status-badge ${escapeHTML(p.status)}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
           <td>${advanceCellHTML(p, netById[p.id])}</td>
           <td><button class="btn-icon danger" data-action="delete">حذف</button></td>
         </tr>
@@ -1502,7 +1503,7 @@
 
     const active = participants.filter((p) => p.status === 'active');
     treasurerSelect.innerHTML = '<option value="">— اختر —</option>' +
-      active.map((p) => `<option value="${p.id}" ${p.id === currentTripData.treasurerId ? 'selected' : ''}>${escapeHTML(p.name)}</option>`).join('');
+      active.map((p) => `<option value="${escapeHTML(p.id)}" ${p.id === currentTripData.treasurerId ? 'selected' : ''}>${escapeHTML(p.name)}</option>`).join('');
 
     renderParticipantsReport();
   }
@@ -1560,7 +1561,7 @@
       <tr>
         <td>${i + 1}</td>
         <td>${escapeHTML(p.name)}</td>
-        <td><span class="status-badge ${p.status}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
+        <td><span class="status-badge ${escapeHTML(p.status)}">${p.status === 'active' ? 'نشط' : 'مقفل'}</span></td>
         <td>${roundSAR(paidById[p.id] || 0).toFixed(2)} ريال</td>
         <td>${escapeHTML(returnCell)}</td>
       </tr>
@@ -1573,7 +1574,7 @@
         <div style="position:relative;z-index:1">
         <img src="${REPORT_STICKER_DATA_URI}" alt="" style="position:absolute;top:0;left:0;width:80px">
         <h2 style="margin-bottom:4px">تقرير المشاركين</h2>
-        <div style="color:#666;font-size:13px;margin-bottom:16px">${escapeHTML(currentTripData.name || '')} — ${currentTripData.year || ''}</div>
+        <div style="color:#666;font-size:13px;margin-bottom:16px">${escapeHTML(currentTripData.name || '')} — ${escapeHTML(currentTripData.year || '')}</div>
         <div style="font-weight:700;margin-bottom:16px">
           عدد المشاركين: ${participants.length} (نشط: ${activeCount} / مقفل: ${participants.length - activeCount})
           — إجمالي المدفوع: ${roundSAR(totalPaid).toFixed(2)} ريال
@@ -1695,9 +1696,9 @@
       return;
     }
     groupsListEl.innerHTML = cachedGroups.map((g) => `
-      <div class="group-row" data-id="${g.id}">
+      <div class="group-row" data-id="${escapeHTML(g.id)}">
         <strong>${escapeHTML(g.name)}</strong>
-        <span style="color:var(--text-muted);font-size:12px">${(g.members || []).length} أشخاص</span>
+        <span style="color:var(--text-muted);font-size:12px">${escapeHTML((g.members || []).length)} أشخاص</span>
         <button class="btn secondary" data-action="add-all">إضافة الكل</button>
         <button class="btn secondary" data-action="pick">اختيار أشخاص</button>
       </div>
@@ -1799,8 +1800,8 @@
     } else {
       ratesFormEl.innerHTML = nonBase.map((c) => `
         <div class="field">
-          <label for="rate-input-${c}">${rateLabels[c] || c}</label>
-          <input type="number" id="rate-input-${c}" data-currency="${c}" step="0.000001" min="0" value="${rates[c] || ''}">
+          <label for="rate-input-${escapeHTML(c)}">${escapeHTML(rateLabels[c] || c)}</label>
+          <input type="number" id="rate-input-${escapeHTML(c)}" data-currency="${escapeHTML(c)}" step="0.000001" min="0" value="${escapeHTML(rates[c] || '')}">
         </div>
       `).join('');
       ratesFormEl.querySelectorAll('input[data-currency]').forEach((input) => {
@@ -1833,7 +1834,7 @@
     const currencies = currentTripData.currencies || ['SAR'];
     const prevFrom = calcFromSelect.value;
     const prevTo = calcToSelect.value;
-    const options = currencies.map((c) => `<option value="${c}">${curLabel(c)}</option>`).join('');
+    const options = currencies.map((c) => `<option value="${escapeHTML(c)}">${escapeHTML(curLabel(c))}</option>`).join('');
     calcFromSelect.innerHTML = options;
     calcToSelect.innerHTML = options;
 
@@ -1950,6 +1951,7 @@
   }
 
   function convertToSAR(amount, currency) {
+    amount = Number(amount) || 0;
     if (currency === 'SAR') return amount;
     const rate = (currentTripData.rates || {})[currency] || 0;
     return amount * rate;
@@ -2097,7 +2099,7 @@
     }
     closurePicker.innerHTML = filtered.map((p) => `
       <div class="checkbox-row"><label style="display:flex;align-items:center;gap:8px;margin:0">
-        <input type="checkbox" class="closure-cb" value="${p.id}" ${closureSelectedIds.has(p.id) ? 'checked' : ''}> ${escapeHTML(p.name)}
+        <input type="checkbox" class="closure-cb" value="${escapeHTML(p.id)}" ${closureSelectedIds.has(p.id) ? 'checked' : ''}> ${escapeHTML(p.name)}
       </label></div>
     `).join('');
     closurePreview.style.display = 'none';
@@ -2227,7 +2229,7 @@
       const settlementHTML = (c.settlementLines || []).map(settlementLineHTML).join('') || '<div class="placeholder">لا توجد تحويلات.</div>';
 
       return `
-        <div class="subcard" data-id="${c.id}">
+        <div class="subcard" data-id="${escapeHTML(c.id)}">
           <div class="toolbar">
             <div><strong>${escapeHTML(c.stageLabel || '')}</strong> — ${escapeHTML(names)}</div>
             <div style="display:flex;gap:8px">
@@ -2388,7 +2390,7 @@
     const participants = (currentTripData.participants || [])
       .filter((p) => !query || p.name.toLowerCase().includes(query));
     reportPersonSelect.innerHTML = participants.length
-      ? participants.map((p) => `<option value="${p.id}">${escapeHTML(p.name)}${p.status === 'closed' ? ' (مقفل)' : ''}</option>`).join('')
+      ? participants.map((p) => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}${p.status === 'closed' ? ' (مقفل)' : ''}</option>`).join('')
       : '<option value="">لا يوجد مشاركون مطابقون</option>';
     if (participants.some((p) => p.id === previousValue)) {
       reportPersonSelect.value = previousValue;
@@ -2514,9 +2516,9 @@
     const categoryRows = Object.entries(data.categoryTotals)
       .map(([cat, v]) => `<tr><td>${escapeHTML(cat)}</td><td>${roundSAR(v).toFixed(2)}</td></tr>`).join('');
     const currencyRows = Object.entries(data.currencyTotals)
-      .map(([cur, v]) => `<tr><td>${curLabel(cur)}</td><td>${v.original.toFixed(2)}</td><td>${roundSAR(v.sar).toFixed(2)}</td></tr>`).join('');
+      .map(([cur, v]) => `<tr><td>${escapeHTML(curLabel(cur))}</td><td>${v.original.toFixed(2)}</td><td>${roundSAR(v.sar).toFixed(2)}</td></tr>`).join('');
     const expenseRows = personLedgerRows(data).map((r) =>
-      `<tr><td>${r.date}</td><td>${escapeHTML(r.desc)}</td><td>${escapeHTML(r.category)}</td><td>${roundSAR(r.shareSAR).toFixed(2)} ريال</td><td>${roundSAR(r.balanceSAR).toFixed(2)} ريال</td></tr>`
+      `<tr><td>${escapeHTML(r.date)}</td><td>${escapeHTML(r.desc)}</td><td>${escapeHTML(r.category)}</td><td>${roundSAR(r.shareSAR).toFixed(2)} ريال</td><td>${roundSAR(r.balanceSAR).toFixed(2)} ريال</td></tr>`
     ).join('');
 
     return `
@@ -2526,7 +2528,7 @@
         <img src="${REPORT_STICKER_DATA_URI}" alt="" style="position:absolute;top:0;left:0;width:80px">
         <h2 style="margin-bottom:4px">تقرير: ${escapeHTML(p.name)}</h2>
         <div style="color:#666;font-size:13px;margin-bottom:16px">
-          ${escapeHTML(currentTripData.name)} — ${currentTripData.year || ''}
+          ${escapeHTML(currentTripData.name)} — ${escapeHTML(currentTripData.year || '')}
           ${data.isClosed ? `<span class="status-badge closed" style="margin-inline-start:8px">مقفل — ${escapeHTML(p.closedStage || '')}</span>` : ''}
         </div>
         <table style="width:100%;border-collapse:collapse;margin-bottom:16px" border="1" cellpadding="6">
@@ -2548,7 +2550,7 @@
           <tr><th>التاريخ</th><th>الوصف</th><th>التصنيف</th><th>نصيبه (ريال)</th><th>الرصيد</th></tr>${expenseRows}
         </table>
         <h3>التسوية</h3>
-        <div>${settlementLineText(data)}</div>
+        <div>${escapeHTML(settlementLineText(data))}</div>
         </div>
       </div>
     `;
@@ -2806,11 +2808,11 @@
   function renderExpenseFormOptions(preservedParticipantIds) {
     if (!currentTripData) return;
     const currencies = currentTripData.currencies || ['SAR'];
-    expCurrency.innerHTML = currencies.map((c) => `<option value="${c}">${curLabel(c)}</option>`).join('');
+    expCurrency.innerHTML = currencies.map((c) => `<option value="${escapeHTML(c)}">${escapeHTML(curLabel(c))}</option>`).join('');
 
     const active = (currentTripData.participants || []).filter((p) => p.status === 'active');
     expPayer.innerHTML = `<option value="ALL">من الميزانية (موزّع بالتساوي — يُخصم من نصيب كل مشارك)</option>`
-      + active.map((p) => `<option value="${p.id}">${escapeHTML(p.name)}</option>`).join('');
+      + active.map((p) => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}</option>`).join('');
 
     const preserved = preservedParticipantIds || [];
     const extraClosed = (currentTripData.participants || []).filter(
@@ -2820,7 +2822,7 @@
 
     expParticipantsPicker.innerHTML = pickable.map((p) => `
       <div class="checkbox-row"><label style="display:flex;align-items:center;gap:8px;margin:0">
-        <input type="checkbox" class="exp-participant-cb" value="${p.id}" ${preserved.includes(p.id) ? 'checked' : ''}>
+        <input type="checkbox" class="exp-participant-cb" value="${escapeHTML(p.id)}" ${preserved.includes(p.id) ? 'checked' : ''}>
         ${escapeHTML(p.name)}${p.status !== 'active' ? ' <span class="status-badge closed">مقفل</span>' : ''}
       </label></div>
     `).join('');
@@ -2913,9 +2915,9 @@
     const categories = ['تذاكر', 'فيزا', 'سكن', 'مواصلات', 'أكل', 'زيارات', 'متفرقات'];
     filterCategory.innerHTML = '<option value="">الكل</option>' + categories.map((c) => `<option value="${c}">${c}</option>`).join('');
     const currencies = currentTripData.currencies || ['SAR'];
-    filterCurrency.innerHTML = '<option value="">الكل</option>' + currencies.map((c) => `<option value="${c}">${curLabel(c)}</option>`).join('');
+    filterCurrency.innerHTML = '<option value="">الكل</option>' + currencies.map((c) => `<option value="${escapeHTML(c)}">${escapeHTML(curLabel(c))}</option>`).join('');
     const allParticipants = currentTripData.participants || [];
-    filterPerson.innerHTML = '<option value="">الكل</option>' + allParticipants.map((p) => `<option value="${p.id}">${escapeHTML(p.name)}</option>`).join('');
+    filterPerson.innerHTML = '<option value="">الكل</option>' + allParticipants.map((p) => `<option value="${escapeHTML(p.id)}">${escapeHTML(p.name)}</option>`).join('');
   }
 
   [filterCategory, filterCurrency, filterPerson].forEach((el) => {
@@ -2965,14 +2967,14 @@
     expensesTable.style.display = 'table';
 
     expensesTbody.innerHTML = rows.map((exp) => `
-      <tr data-id="${exp.id}">
-        <td>${exp.date || ''}</td>
+      <tr data-id="${escapeHTML(exp.id)}">
+        <td>${escapeHTML(exp.date || '')}</td>
         <td>${escapeHTML(exp.desc || '')}</td>
         <td>${escapeHTML(exp.category || '')}</td>
-        <td>${(exp.amount || 0).toLocaleString('ar-SA', { maximumFractionDigits: 2 })} ${curLabel(exp.currency)}
+        <td>${(Number(exp.amount) || 0).toLocaleString('ar-SA', { maximumFractionDigits: 2 })} ${escapeHTML(curLabel(exp.currency))}
             <div style="font-size:11px;color:var(--text-muted)">${exp.amountSAR.toLocaleString('ar-SA', { maximumFractionDigits: 2 })} ريال</div></td>
         <td>${escapeHTML(payerDisplayName(exp.payerId))}</td>
-        <td>${(exp.participantIds || []).length} مشارك</td>
+        <td>${escapeHTML((exp.participantIds || []).length)} مشارك</td>
         <td>
           <button class="btn-icon" data-action="report">تقرير</button>
           <button class="btn-icon" data-action="edit">تعديل</button>
@@ -2994,7 +2996,7 @@
         <div style="position:relative;z-index:1">
         <img src="${REPORT_STICKER_DATA_URI}" alt="" style="position:absolute;top:0;left:0;width:80px">
         <h2 style="margin-bottom:4px">${escapeHTML(exp.desc || '')}</h2>
-        <div style="color:#666;font-size:13px;margin-bottom:16px">${escapeHTML((currentTripData && currentTripData.name) || '')} — ${(currentTripData && currentTripData.year) || ''}</div>
+        <div style="color:#666;font-size:13px;margin-bottom:16px">${escapeHTML((currentTripData && currentTripData.name) || '')} — ${escapeHTML((currentTripData && currentTripData.year) || '')}</div>
         <h3 style="margin-bottom:8px">المشاركون</h3>
         ${namesHTML}
         </div>
