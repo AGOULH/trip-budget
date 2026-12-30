@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>حاسبة ميزانية الرحلات الجماعية</title>
+<meta name="theme-color" content="#0e7c66">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="ميزانية الرحلة">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -85,6 +90,7 @@
 
   #conn-status.connected .dot { background: #4ade80; }
   #conn-status.error .dot { background: #f87171; }
+  #conn-status.offline .dot { background: #ffd166; }
 
   nav.app-nav {
     background: var(--surface);
@@ -995,9 +1001,10 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
   import {
-    getFirestore, collection, addDoc, onSnapshot,
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager, waitForPendingWrites,
+    collection, addDoc as fsAddDoc, onSnapshot,
     query, orderBy, serverTimestamp,
-    doc, updateDoc, getDoc, getDocs, deleteDoc,
+    doc, updateDoc as fsUpdateDoc, getDocs, deleteDoc as fsDeleteDoc,
     getDocFromServer, getDocsFromServer, writeBatch
   } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -1011,10 +1018,94 @@
   };
 
   const app = initializeApp(firebaseConfig);
-  const db = getFirestore(app);
+  // نسخة محلية دائمة (IndexedDB) للعمل دون إنترنت ومزامنة المصاريف عند عودة الاتصال
+  const db = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
 
   const statusEl = document.getElementById('conn-status');
   const statusText = document.getElementById('conn-status-text');
+
+  // ---------- الاتصال والمزامنة ----------
+  let serverReached = false;       // هل آخر بيانات الرحلات من الخادم (لا من النسخة المحلية)؟
+  let pendingWrites = 0;           // كتابات هذه الجلسة التي لم يؤكدها الخادم بعد
+  let earlierWritesPending = true; // كتابات بقيت من جلسة سابقة
+  let connectionFailed = false;
+  let tripsCount = 0;
+
+  function isOnline() {
+    return navigator.onLine && serverReached;
+  }
+
+  function renderConnStatus() {
+    const online = isOnline();
+    statusEl.classList.toggle('error', connectionFailed);
+    statusEl.classList.toggle('connected', !connectionFailed && online);
+    statusEl.classList.toggle('offline', !connectionFailed && !online);
+    const pending = pendingWrites > 0 || earlierWritesPending;
+    if (connectionFailed) statusText.textContent = 'تعذّر الاتصال بقاعدة البيانات';
+    else if (online) statusText.textContent = pending ? 'جارٍ مزامنة التعديلات…' : `متصل بقاعدة البيانات (${tripsCount} رحلة)`;
+    else if (navigator.onLine && !tripsCount) statusText.textContent = 'جارٍ الاتصال بقاعدة البيانات…';
+    else statusText.textContent = pending ? 'دون إنترنت — تعديلات بانتظار المزامنة' : 'دون إنترنت — تعرض آخر بيانات محفوظة';
+  }
+  window.addEventListener('online', renderConnStatus);
+  window.addEventListener('offline', renderConnStatus);
+
+  waitForPendingWrites(db).catch(() => {}).then(() => {
+    earlierWritesPending = false;
+    renderConnStatus();
+  });
+
+  // وعد الكتابة في Firestore لا يكتمل إلا برد الخادم، فدون إنترنت تعلق النماذج. الكتابة
+  // محفوظة محليًا فورًا، لذا لا ننتظر الرد دون اتصال، وننتظره ٤ ثوانٍ كحد أقصى مع الاتصال.
+  const WRITE_WAIT_MS = 4000;
+  function settleWrite(write) {
+    pendingWrites += 1;
+    renderConnStatus();
+    let handedOff = false;
+    const tracked = write.finally(() => {
+      pendingWrites -= 1;
+      renderConnStatus();
+    });
+    tracked.catch((err) => {
+      if (!handedOff) return;
+      console.error('Background sync error:', err);
+      showToast('تعذّرت مزامنة أحد التعديلات', true);
+    });
+    const release = () => { handedOff = true; };
+    if (!isOnline()) {
+      release();
+      return Promise.resolve();
+    }
+    return Promise.race([
+      tracked,
+      new Promise((resolve) => setTimeout(() => { release(); resolve(); }, WRITE_WAIT_MS))
+    ]);
+  }
+  const addDoc = (...args) => settleWrite(fsAddDoc(...args));
+  const updateDoc = (...args) => settleWrite(fsUpdateDoc(...args));
+  const deleteDoc = (...args) => settleWrite(fsDeleteDoc(...args));
+  const savedMessage = (message) => (isOnline() ? message : `${message} على جهازك، وسيُزامن عند عودة الاتصال`);
+
+  // قائمة المشاركين والأسعار تُكتب كاملة دفعة واحدة، فتعديلها دون اتصال قد يمسح تعديل شخص
+  // آخر عند المزامنة. المصاريف وثائق مستقلة، لذلك تبقى متاحة دون إنترنت.
+  const ONLINE_ONLY = [
+    '#trip-create-form [type="submit"]', '#participants [type="submit"]',
+    '#participants-tbody button', '.advance-returned-cb', '#treasurer-select',
+    '#btn-add-group', '#btn-save-group', '#btn-add-picked', '#groups-list button',
+    '#btn-save-rates', '#btn-confirm-closure', '[data-action="reopen"]',
+    '[data-action="delete-trip"]', '#btn-restore-trip'
+  ].join(',');
+  function blockWhenOffline(e) {
+    if (isOnline() || !e.target.closest || !e.target.closest(ONLINE_ONLY)) return;
+    if (e.type === 'click' && e.target.id === 'treasurer-select') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'change') renderParticipants();
+    showToast('هذه العملية تحتاج اتصالًا بالإنترنت', true);
+  }
+  document.addEventListener('click', blockWhenOffline, true);
+  document.addEventListener('change', blockWhenOffline, true);
 
   // ---------- التنقّل بين الشاشات ----------
   const navButtons = document.querySelectorAll('#app-nav button');
@@ -1353,6 +1444,8 @@
         },
         (err) => console.error('Trip total error:', err)
       ));
+      // تجهيز الإقفالات في النسخة المحلية كي تفتح كل رحلة كاملة دون إنترنت
+      getDocs(collection(db, 'trips', id, 'closures')).catch(() => {});
     });
   }
 
@@ -1415,26 +1508,28 @@
 
   onSnapshot(
     query(collection(db, 'trips'), orderBy('createdAt', 'desc')),
+    { includeMetadataChanges: true },
     (snapshot) => {
-      statusEl.classList.remove('error');
-      statusEl.classList.add('connected');
-      statusText.textContent = `متصل بقاعدة البيانات (${snapshot.size} رحلة)`;
+      connectionFailed = false;
+      serverReached = !snapshot.metadata.fromCache;
+      tripsCount = snapshot.size;
+      renderConnStatus();
 
       currentTripsList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       syncTripExpenseListeners();
       renderTripsList();
     },
     (err) => {
-      statusEl.classList.add('error');
-      statusText.textContent = 'تعذّر الاتصال بقاعدة البيانات';
+      connectionFailed = true;
+      renderConnStatus();
       console.error('Firestore connection error:', err);
     }
   );
 
   async function deleteTripCascade(tripId) {
-    const expSnap = await getDocs(collection(db, 'trips', tripId, 'expenses'));
+    const expSnap = await getDocsFromServer(collection(db, 'trips', tripId, 'expenses'));
     await Promise.all(expSnap.docs.map((d) => deleteDoc(d.ref)));
-    const closSnap = await getDocs(collection(db, 'trips', tripId, 'closures'));
+    const closSnap = await getDocsFromServer(collection(db, 'trips', tripId, 'closures'));
     await Promise.all(closSnap.docs.map((d) => deleteDoc(d.ref)));
     await deleteDoc(doc(db, 'trips', tripId));
   }
@@ -2983,6 +3078,14 @@
       المشاركة الأصلية للجهاز (على الجوال عادة) لتختار واتساب منها مباشرة بالملف
       المرفق؛ وإن لم يدعم جهازك هذه الميزة (غالبًا على الحاسوب) يُنزَّل ملف PDF مباشرة
       وتشاركه بنفسك في محادثة واتساب.`
+    },
+    {
+      title: '٩) العمل دون إنترنت',
+      body: `افتح الموقع مرة واحدة والإنترنت متصل، وبعدها يعمل دون اتصال: تتصفح الرحلات
+      والتقارير، وتضيف المصاريف وتعدّلها وتحذفها، وتُزامن تلقائيًا عند عودة الاتصال وفتح
+      الموقع. لا تمسح بيانات المتصفح قبل المزامنة. تعديل المشاركين والإقفال وأسعار الصرف
+      وحذف الرحلات تحتاج اتصالًا حتى لا تتعارض مع تعديلات غيرك. ننصح بإضافة الموقع إلى
+      الشاشة الرئيسية من قائمة المشاركة في المتصفح قبل السفر.`
     }
   ];
 
@@ -3078,10 +3181,10 @@
     try {
       if (editingExpenseId) {
         await updateDoc(doc(db, 'trips', currentTripId, 'expenses', editingExpenseId), payload);
-        showToast('تم تحديث المصروف');
+        showToast(savedMessage('تم تحديث المصروف'));
       } else {
         await addDoc(collection(db, 'trips', currentTripId, 'expenses'), { ...payload, createdAt: serverTimestamp() });
-        showToast('تم حفظ المصروف');
+        showToast(savedMessage('تم حفظ المصروف'));
       }
       resetExpenseForm();
       showScreen('expenses-list');
@@ -3228,7 +3331,7 @@
     } else if (action === 'delete') {
       if (!confirm('حذف هذا المصروف؟')) return;
       await deleteDoc(doc(db, 'trips', currentTripId, 'expenses', expId));
-      showToast('تم حذف المصروف');
+      showToast(savedMessage('تم حذف المصروف'));
     } else if (action === 'edit') {
       const exp = currentExpenses.find((x) => x.id === expId);
       if (!exp) return;
@@ -3245,6 +3348,13 @@
       showScreen('expense-add');
     }
   });
+
+  // ---------- فتح الموقع دون إنترنت ----------
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch((err) => console.error('Service worker error:', err));
+  }
+  // طلب عدم حذف المتصفح للبيانات المحلية تلقائيًا (قد تحوي مصاريف لم تُزامن بعد)
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 </script>
 
 </body>
